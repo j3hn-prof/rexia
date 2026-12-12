@@ -120,6 +120,26 @@ pub fn find(name: &str) -> Option<&'static ProgramIcon> {
     })
 }
 
+/// Resolve a script with a generic basename (such as `cli.js`) by its package directory.
+/// Matches whole path segments rather than substrings, so a folder merely named after a
+/// package or another `cli.js` script is not branded as the program.
+pub fn find_script(path: &str) -> Option<&'static ProgramIcon> {
+    let path = path.trim().replace('\\', "/");
+    let lower = path.to_ascii_lowercase();
+    let segments: Vec<&str> = lower.split('/').filter(|s| !s.is_empty()).collect();
+    let in_package = |scope: &str, package: &str| {
+        segments
+            .windows(3)
+            .any(|w| w == ["node_modules", scope, package])
+    };
+    if in_package("@earendil-works", "pi-coding-agent")
+        || in_package("@mariozechner", "pi-coding-agent")
+    {
+        return PROGRAMS.iter().find(|program| program.id == "pi");
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +208,26 @@ mod tests {
         assert!(find("my-docker-backup").is_none());
         assert!(find("echo gojo").is_none());
         assert!(find("deploy-to-vercel.sh").is_none());
+    }
+
+    #[test]
+    fn script_paths_match_only_full_package_directories() {
+        for path in [
+            "/nix/store/qfcd14qcsmvj8vk306jmbhdgp6h0c97d-pi-coding-agent-bun-1.8.0/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
+            "/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
+            "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@mariozechner\\pi-coding-agent\\dist\\cli.js",
+        ] {
+            assert_eq!(find_script(path).unwrap().id, "pi");
+            assert_eq!(find(path), None);
+        }
+        for path in [
+            "/usr/lib/claude/cli.js",
+            "/home/me/pi-coding-agent/dist/cli.js",
+            "/home/me/node_modules/@earendil-works/pi-coding-agent-backup/dist/cli.js",
+            "/home/me/node_modules/@other/pi-coding-agent/dist/cli.js",
+            "pi-coding-agent",
+        ] {
+            assert_eq!(find_script(path), None);
+        }
     }
 }

@@ -211,16 +211,16 @@ impl Program {
         let identities = state
             .map(|state| state.process.identities.as_slice())
             .unwrap_or_default();
+        let resolve = |identity: &str| {
+            super::program_icons::find_script(identity)
+                .or_else(|| super::program_icons::find(identity))
+        };
         let known = identities
             .iter()
-            .filter_map(|identity| super::program_icons::find(identity))
+            .filter_map(|identity| resolve(identity))
             .find(|program| !is_wrapper(program))
             .or_else(|| super::program_icons::find(&name))
-            .or_else(|| {
-                identities
-                    .iter()
-                    .find_map(|identity| super::program_icons::find(identity))
-            });
+            .or_else(|| identities.iter().find_map(|identity| resolve(identity)));
         // Scripts report their own effective_app while the foreground process can
         // still be a shell or runtime. Specific foreground tools beat stale reports.
         let wrapper = known.is_none_or(is_wrapper);
@@ -508,6 +508,51 @@ mod tests {
             };
             assert_eq!(pane_title(&block, Some(&state)), title);
             assert_eq!(program_icon(Some(&state)), icon);
+        }
+    }
+
+    #[test]
+    fn runtime_launched_pi_keeps_its_icon_when_idle() {
+        for (runtime, script) in [
+            (
+                "bun",
+                "/nix/store/qfcd14qcsmvj8vk306jmbhdgp6h0c97d-pi-coding-agent-bun-1.8.0/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
+            ),
+            (
+                "node",
+                "/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
+            ),
+            ("node", "/usr/lib/claude/cli.js"),
+        ] {
+            let mut state = BlockState {
+                process: crate::rex::activity::Process::parse(&serde_json::json!({
+                    "foreground": {
+                        "pid": 10,
+                        "name": runtime,
+                        "path": format!("/usr/bin/{runtime}"),
+                        "argv0": format!("/usr/bin/{runtime}"),
+                        "script": script,
+                    }
+                })),
+                ..Default::default()
+            };
+            assert_eq!(state.process.name.as_deref(), Some("cli.js"));
+            let idle_icon = Program::of(Some(&state)).icon();
+            state.records.insert(
+                "agent".into(),
+                StatusRecord {
+                    state: ProgramState::Working,
+                    app: Some("pi".into()),
+                    ..Default::default()
+                },
+            );
+            let working_icon = Program::of(Some(&state)).icon();
+            if script.contains("pi-coding-agent") {
+                assert_eq!(idle_icon, "programs/pi");
+                assert_eq!(working_icon, "programs/pi");
+            } else {
+                assert_eq!(idle_icon, format!("programs/{runtime}"));
+            }
         }
     }
 
